@@ -3,6 +3,7 @@
 # 语法：
 #   每行一个包名        → defconfig 后必须是 CONFIG_PACKAGE_<name>=y
 #   !name               → 必须**不**启用（防撞车）
+#   ~name               → 必须编成包但**不**装进固件（CONFIG_PACKAGE_<name>=m）
 #   # 开头 / 空行        → 忽略
 #
 # RTL9617C 全套原生 PON/PE/QoS-v2 + frpc + zerotier + homeproxy + gecoosac(集客AC)
@@ -194,5 +195,6 @@ tcpdump
 luci-app-ttyd
 luci-app-commands
 
-# OpenClash（由 diy-part1.sh 拉取；若 clone 失败此处会拦住，避免编出无插件的固件）
-luci-app-openclash
+# OpenClash：只编包不预置，所以校验的是 =m 而不是 =y（~ 前缀）
+# 若这里报错，通常是 diy-part1.sh 的 clone 失败，或 release.config 那行被 defconfig 剔除。
+~luci-app-openclash

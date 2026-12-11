@@ -1,8 +1,10 @@
-# Actions-OpenWrt-RTL9617C（AllGetHub 定制版）
+# Actions-OpenWrt-PT1500-H10（AllGetHub 定制版）
 
 面向 **Realtek RTL9617C（Taurus）10G-PON 光猫**的 ImmortalWrt 自动构建仓库。
 Fork 自 [`dhxdltx/Actions-OpenWrt-RTL9617C`](https://github.com/dhxdltx/Actions-OpenWrt-RTL9617C)，
-针对 **友华 PT1500-H10（2.5G）** 做定向定制：**内核级 WireGuard + 预置 OpenClash + 网络口位预设 + 每周自动跟踪上游**。
+针对 **友华 PT1500-H10（2.5G）** 做定向定制：**内核级 WireGuard + OpenClash 独立包 + 网络口位预设 + 每周自动跟踪上游**。
+
+仓库 topics：`pt1500-h10` `rtl9617c` `immortalwrt` `openwrt` `pon`
 
 源码来自 [`crysister/rtl9617c-immortalwrt`](https://github.com/crysister/rtl9617c-immortalwrt) `@master`（ImmortalWrt 树，Linux 6.18），
 硬件卸载栈来自 [`crysister/rtl9617c-packages`](https://github.com/crysister/rtl9617c-packages)。
@@ -69,11 +71,26 @@ CONFIG_PACKAGE_luci-proto-wireguard=y
 原实现用 `grep -q "^${sym}=" || echo`，只要 `.config` 里已有同名符号（哪怕 `=n`）就跳过，
 导致补充配置永远不生效。
 
-### 2. OpenClash 开启
+### 2. OpenClash：编包不预置
 
-`diy-part1.sh` 里 `ADD_OPENCLASH=false` → `true`。会 clone `vernesong/OpenClash`，
-**首次构建明显变慢**（约多 20~40 分钟）。`required-packages.txt` 已加 `luci-app-openclash`
-硬校验，clone 失败会直接中断，不会编出一个没插件的固件。
+`diy-part1.sh` 里 `ADD_OPENCLASH=false` → `true` 只负责把源码 clone 进来；
+`configs/release.config` 里写的是 **`CONFIG_PACKAGE_luci-app-openclash=m`**，
+也就是**只编成 apk，不装进固件镜像**。
+
+为什么不是 `=y`：
+
+- 它的 `DEPENDS` 含 `+ruby +ruby-yaml`，这两个要为 aarch64 从源码编，
+  是全机构建里最慢的一段。`=m` 与 `=y` 的**编译时间几乎一样**（依赖照样要编），
+  省下来的是镜像体积和「升级要重刷固件」这件事。
+- 内核侧依赖**已经全部内置**：`kmod-tun` 是硬依赖，另有 `kmod-nft-tproxy` /
+  `kmod-ipt-nat` / `kmod-inet-diag` / `dnsmasq-full`。所以拆包后离线安装一定成功，
+  不会像 kmod 那样「事后装不上」。
+- 编出来的 apk 由 workflow 的「收集 OpenClash 离线包」步骤拷进固件目录，
+  随 artifact 和 Release 一起发布。装不装、什么时候装，都由你决定；
+  OpenClash 自己崩了也拖不死 LuCI。
+
+`required-packages.txt` 用 `~luci-app-openclash` 校验（`~` 表示必须 `=m`），
+clone 失败或配置被 defconfig 剔除会直接中断，不会编出一个既没插件也没包的固件。
 
 ### 3. 网络口位预设
 
@@ -154,7 +171,11 @@ ip -4 addr show br-lan | grep inet        # 192.168.150.1/24
 ubus call network.interface.wan4 status | grep '"up"'
 logread | grep wan-failover
 
-# 5) OpenClash
+# 5) OpenClash —— 固件里没有，需从 Release 取 apk 手动装
+#    发布物里有 luci-app-openclash / ruby / ruby-yaml 三个包
+apk add /tmp/luci-app-openclash-*.apk /tmp/ruby_*.apk /tmp/ruby-yaml*.apk
+# 报签名错误时加 --allow-untrusted，例如：
+#   apk add --allow-untrusted /tmp/luci-app-openclash-*.apk ...
 apk list --installed | grep -i openclash
 ```
 
@@ -163,7 +184,9 @@ apk list --installed | grep -i openclash
 ## 时间与配额
 
 - 工具链命中缓存：约 60~90 分钟
-- 工具链未命中（首次 / 改配置）：约 2.5~4 小时（含 OpenClash）
+- 工具链未命中（首次 / 改配置）：约 2.5~4 小时
+  （OpenClash 改成 `=m` 之后时间不变——`ruby` / `ruby-yaml` 这些依赖仍然要编，
+   省的只是镜像体积）
 - public 仓库 Actions 分钟数不限；private 每月 2000 分钟
 
 ---

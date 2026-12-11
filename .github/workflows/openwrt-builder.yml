@@ -20,7 +20,7 @@ on:
       source:
         description: '编译源码仓库'
         required: true
-        default: 'lyq1996/rtl9617c-openwrt'
+        default: 'crysister/rtl9617c-immortalwrt'
         type: choice
         options:
           - lyq1996/rtl9617c-openwrt
@@ -529,6 +529,16 @@ jobs:
             continue
           fi
           case "$p" in
+            \~*)
+              # ~name → 必须编成包但不装进固件（=m），用于 OpenClash 这类
+              # 「体积大 / 依赖重 / 想独立升级」的插件
+              q="${p#\~}"
+              if grep -q "^CONFIG_PACKAGE_${q}=m" .config; then
+                OK="$OK $q(=m)"
+              else
+                MISS="$MISS $q(=m)"
+              fi
+              ;;
             \!*)
               q="${p#!}"
               if grep -q "^CONFIG_PACKAGE_${q}=y" .config; then
@@ -863,6 +873,38 @@ jobs:
         rm -rf packages
         echo "FIRMWARE=$PWD" >> "$GITHUB_ENV"
         echo "status=success" >> "$GITHUB_OUTPUT"
+
+    # OpenClash 以 =m 编包不预置，所以 apk 落在 bin/packages 而不是固件镜像里。
+    # 这里把它和它的专属依赖一起拷进固件目录，
+    # 这样后面的 artifact 与 Release 会自动带上，刷机后离线 apk add 即可。
+    # 依赖里 dnsmasq-full / bash / curl / ip-full / kmod-tun 都已在固件内，
+    # 只需补 ruby / ruby-yaml 这两个纯用户态包。
+    - name: 收集 OpenClash 离线包
+      if: steps.organize.outputs.status == 'success' && !cancelled()
+      run: |
+        if [ ! -d openwrt/bin/packages ]; then
+          echo "没有 bin/packages 目录，跳过（本次可能不是 apk 包管理器）"
+          exit 0
+        fi
+        n=0
+        for f in openwrt/bin/packages/*/*/luci-app-openclash-*.apk \
+                 openwrt/bin/packages/*/*/luci-app-openclash-*.ipk \
+                 openwrt/bin/packages/*/*/ruby_*.apk \
+                 openwrt/bin/packages/*/*/ruby_*.ipk \
+                 openwrt/bin/packages/*/*/ruby-yaml*.apk \
+                 openwrt/bin/packages/*/*/ruby-yaml*.ipk \
+                 openwrt/bin/packages/*/*/libruby*.apk \
+                 openwrt/bin/packages/*/*/libruby*.ipk ; do
+          if [ -f "$f" ]; then
+            cp -f "$f" "$FIRMWARE/"
+            echo "  + $(basename "$f")"
+            n=$((n + 1))
+          fi
+        done
+        echo "已收集 $n 个离线包"
+        if [ "$n" -eq 0 ]; then
+          echo "::warning::没找到 OpenClash 相关包，检查 release.config 里的 =m 是否生效"
+        fi
 
     - name: Upload firmware directory
       uses: actions/upload-artifact@main
