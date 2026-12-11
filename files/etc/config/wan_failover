@@ -1,0 +1,26 @@
+config settings 'settings'
+	# 总开关：0 = 完全不管主备（想手工控制时用）
+	option enabled '1'
+
+	# 主用接口（光纤 PPPoE）。改了 network 里的名字这里要跟着改
+	option primary 'wan'
+
+	# 备用口的角色，决定用哪个 uci interface：
+	#   dhcp  → wan4  （lan4 接 CPE / 另一台猫的 LAN，本机 DHCP 客户端）
+	#   pppoe → wan4p （lan4 接桥接的猫，由本机拨号，账号填在 network.wan4p）
+	#   off   → 不启用备用
+	option backup 'dhcp'
+
+	# 掉线后等多久再确认（秒）。这一小段是留给 PPPoE 自己重拨的，
+	# 典型重拨 5~15 秒，等得住就不用切，避免来回抖
+	option detect_delay '15'
+
+	# 主用恢复后，uptime 满多久才拆掉备用（秒）。
+	# 回切代价比切走大（断所有已建立连接），所以这里要慢。
+	# 期间两条默认路由并存是安全的：pon0 metric 0 压过 wan4 metric 40，
+	# 流量已经走回光纤，只是接口还挂着
+	option back_delay '300'
+
+	# 1 = 优先光纤（默认）
+	# 0 = 明确放弃光纤（例如长期用 CPE），直接常驻备用、不再反复探测主用
+	option prefer_primary '1'

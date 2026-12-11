@@ -92,23 +92,72 @@ CONFIG_PACKAGE_luci-proto-wireguard=y
 `required-packages.txt` 用 `~luci-app-openclash` 校验（`~` 表示必须 `=m`），
 clone 失败或配置被 defconfig 剔除会直接中断，不会编出一个既没插件也没包的固件。
 
-### 3. 网络口位预设
+### 3. 网络口位与主备切换
 
 | 项目 | 预设 |
 |---|---|
 | LAN 网段 | **192.168.150.0/24**（网关 `192.168.150.1`） |
 | LAN 成员 | **lan1 / lan2 / lan3** |
-| 主 WAN | **pon0**（PPPoE，默认） |
-| 备 WAN | **lan4**（DHCP 客户端） |
-| 切换 | 光纤不通 → 退避 lan4；恢复 → 回切 |
+| 主 WAN | **pon0**（PPPoE，默认，metric 0） |
+| 备 WAN | **lan4**（metric 40 / 45，默认不启用） |
+| 切换 | 主用掉线 → 启用备用；主用稳定 5 分钟 → 关闭备用 |
+
+**不做负载均衡。** 家里只有一条宽带，同一根管子分两半没有收益，
+反而会引入双重 NAT（lan4 后面还有一层）、WG/端口映射入站废弃、IPv6 前缀混乱。
+lan4 只当断线备份。
+
+#### lan4 的三种角色
+
+由 `/etc/config/wan_failover` 的 `backup` 决定：
+
+| `backup` | 用哪个接口 | 适用场景 |
+|---|---|---|
+| `dhcp`（默认） | `wan4` | lan4 接 CPE，或另一台猫的 LAN 口 |
+| `pppoe` | `wan4p` | 另一台猫做桥接，由本机拨号 |
+| `off` | — | 不启用备用 |
+
+`wan4` 与 `wan4p` 共用 `device lan4`，同一时刻只有一个 `auto=1`。
+PPPoE 的账号密码**留空**，刷完在 LuCI「网络 → 接口 → WAN4P」填（本仓 public，不写明文）。
+
+#### 切换延迟
+
+| 方案 | 断线到切走 | 说明 |
+|---|---|---|
+| 旧（`FAIL_TH=3` + 每分钟 cron） | **最坏 3.4 分钟** | 25s LCP + 60s 轮询 + 180s 计数 |
+| 现（hotplug 事件驱动） | **约 40 秒** | 25s LCP 判定 + 15s 自愈窗口 |
+| cron 兜底 | 约 2 分钟 | 只在 netifd 不发事件时生效 |
+
+为什么不把阈值直接调小：PPPoE 掉线后 netifd 会自己重拨，典型 **5~15 秒**就回来。
+若 10 秒就切，会变成「光纤自己好了但你已经在 lan4 上」，回切再断一次，
+即 **flapping**，体验比一次 3 分钟更差。
+
+回切故意做慢：主用 `uptime ≥ back_delay(300s)` 才拆备用。
+这期间两条默认路由并存是安全的——`pon0` metric 0 压过 `wan4` metric 40，
+流量早已回到光纤，只是接口还没拆。
+
+#### 参数在 uci，不在脚本里
+
+> **`/etc` 升级保留，`/usr` 会被覆盖。**
+> 所以逻辑放 `/usr/bin`（跟固件走），可调参数放 `/etc/config/wan_failover`（改过不丢）。
+
+```sh
+uci set wan_failover.settings.detect_delay=15    # 掉线后等多久再确认
+uci set wan_failover.settings.back_delay=300     # 主用稳定多久才拆备用
+uci set wan_failover.settings.backup=pppoe       # dhcp | pppoe | off
+uci set wan_failover.settings.prefer_primary=0   # 0 = 放弃光纤，常驻备用
+uci set wan_failover.settings.enabled=0          # 总开关
+uci commit wan_failover
+```
 
 实现文件：
 
 - `files/etc/uci-defaults/99-pt1500-net` —— 首启一次性设置（不覆盖上游整份 network，避免丢 PON/PE 设备定义）
-- `files/usr/bin/wan-failover.sh` —— cron 每分钟检查，连续 3 分钟失败才切换，连续 2 分钟正常才回切
+- `files/usr/bin/wan-failover.sh` —— 切换逻辑本体
+- `files/etc/hotplug.d/iface/20-wan-failover` —— 接口事件入口
+- `files/etc/config/wan_failover` —— 参数默认值
 
 > **刷机后注意：lan1 会变成 LAN 口。** 原来若把上游线接在 lan1，刷完后它不再拨号；
-> 请从 **lan2 / lan3** 进管理，或把上游线改插 **lan4**（会自动 failover 起来）。
+> 请从 **lan2 / lan3** 进管理，或把上游线改插 **lan4**（会自动切过去）。
 
 ### 4. 包清单调整
 

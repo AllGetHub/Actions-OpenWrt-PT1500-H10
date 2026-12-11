@@ -46,11 +46,26 @@ uci set network.wan4_6.reqprefix='no'
 uci set network.wan4_6.metric='40'
 uci set network.wan4_6.auto='0'
 
-# ---------- 4) 防火墙：wan4 / wan4_6 归入 wan 区 ----------
+# ---------- 3b) lan4 的第二种角色：自己拨号 ----------
+# 场景：另一台猫做桥接，由本机 PPPoE。
+# 与 wan4 共用 device lan4，靠 wan_failover 的 backup 选项二选一，不会同时起。
+# 账号密码留空，刷完在 LuCI「网络 → 接口 → WAN4P」填一次（不要写进仓库，本仓是 public）。
+uci set network.wan4p=interface
+uci set network.wan4p.proto='pppoe'
+uci set network.wan4p.device='lan4'
+uci set network.wan4p.metric='45'
+uci set network.wan4p.auto='0'
+uci set network.wan4p.ipv6='auto'
+uci set network.wan4p.mtu='1492'
+uci set network.wan4p.keepalive='5'
+
+# ---------- 4) 防火墙：wan4 / wan4_6 / wan4p 归入 wan 区 ----------
 uci -q get firewall.@zone[1].network | grep -qw wan4 || \
 	uci add_list firewall.@zone[1].network='wan4'
 uci -q get firewall.@zone[1].network | grep -qw wan4_6 || \
 	uci add_list firewall.@zone[1].network='wan4_6'
+uci -q get firewall.@zone[1].network | grep -qw wan4p || \
+	uci add_list firewall.@zone[1].network='wan4p'
 
 uci commit network
 uci commit firewall
@@ -58,8 +73,13 @@ uci commit dhcp
 
 # ---------- 5) 退避脚本权限 + 定时任务 ----------
 chmod +x /usr/bin/wan-failover.sh 2>/dev/null
-grep -q 'wan-failover' /etc/crontabs/root 2>/dev/null || \
-	echo '* * * * * /usr/bin/wan-failover.sh' >> /etc/crontabs/root
+chmod +x /etc/hotplug.d/iface/20-wan-failover 2>/dev/null
+# 每 2 分钟兜底巡检：正常切换走 hotplug 事件（几十秒），
+# cron 只负责 netifd 卡死、不发事件这种极端情况
+if grep -q 'wan-failover' /etc/crontabs/root 2>/dev/null; then
+	sed -i '/wan-failover/d' /etc/crontabs/root
+fi
+echo '*/2 * * * * /usr/bin/wan-failover.sh' >> /etc/crontabs/root
 /etc/init.d/cron restart 2>/dev/null
 
 echo "[pt1500-net] done"

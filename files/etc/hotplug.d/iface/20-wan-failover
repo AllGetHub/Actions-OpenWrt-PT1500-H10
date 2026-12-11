@@ -1,0 +1,26 @@
+#!/bin/sh
+#
+# 接口状态变化 → 立刻触发主备处理
+#
+# netifd 判定 PPPoE 掉线（连续 5 次 LCP echo 失败 ≈ 25 秒）后才会发 ifdown，
+# 这个判定本身就是权威的，不需要再用 cron 的分钟级轮询二次确认。
+# 所以走事件，把「察觉掉线 → 开始切换」的延迟从最坏 3 分钟压到几十秒。
+#
+# 注意：hotplug 脚本必须快速返回，否则会阻塞 netifd 的接口事件队列。
+# 真正干活（含 sleep）的部分丢到后台。
+
+[ -n "$INTERFACE" ] || exit 0
+
+case "$INTERFACE" in
+	wan|wan4|wan4p) ;;
+	*) exit 0 ;;
+esac
+
+case "$ACTION" in
+	ifup|ifdown) ;;
+	*) exit 0 ;;
+esac
+
+(
+	/usr/bin/wan-failover.sh --event "$ACTION" "$INTERFACE" >/dev/null 2>&1 &
+) &

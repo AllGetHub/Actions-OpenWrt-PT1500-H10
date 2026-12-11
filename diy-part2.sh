@@ -62,18 +62,23 @@ fi
 # ---------------------------------------------------------
 PRESET="files/etc/uci-defaults/99-pt1500-net"
 FAILOVER="files/usr/bin/wan-failover.sh"
+HOTPLUG="files/etc/hotplug.d/iface/20-wan-failover"
+CONF="files/etc/config/wan_failover"
 
-for f in "$PRESET" "$FAILOVER"; do
+for f in "$PRESET" "$FAILOVER" "$HOTPLUG" "$CONF"; do
   if [ ! -f "$f" ]; then
-    echo "::error::$f 缺失，网络预设 / WAN 退避不会生效"
+    echo "::error::$f 缺失，网络预设 / 主备切换不会生效"
     exit 1
   fi
 done
 
-chmod 0755 "$PRESET" "$FAILOVER"
+chmod 0755 "$PRESET" "$FAILOVER" "$HOTPLUG"
+chmod 0644 "$CONF"
 sh -n "$PRESET"   || { echo "::error::$PRESET 语法错误"; exit 1; }
 sh -n "$FAILOVER" || { echo "::error::$FAILOVER 语法错误"; exit 1; }
-echo "✅ PT1500 网络预设就绪（LAN 192.168.150.1/24，lan1-3=LAN，pon0/lan4=WAN）"
+sh -n "$HOTPLUG"  || { echo "::error::$HOTPLUG 语法错误"; exit 1; }
+
+echo "✅ PT1500 网络预设就绪（LAN 192.168.150.1/24，lan1-3=LAN，pon0=主 WAN，lan4=备用 WAN）"
 
 echo "=========================================="
 echo "diy-part2.sh 完成"
