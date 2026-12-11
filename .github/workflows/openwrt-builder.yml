@@ -886,24 +886,23 @@ jobs:
           echo "没有 bin/packages 目录，跳过（本次可能不是 apk 包管理器）"
           exit 0
         fi
+        # 不猜文件名格式：apk 用 `-`（ruby-3.3.x-r1.apk），ipk 用 `_`（ruby_3.3.x-r1_...ipk）。
+        # 按包名前缀找，两种格式都能命中。
+        LIST=$(find openwrt/bin/packages -maxdepth 3 -type f \
+                 \( -name 'luci-app-openclash*' -o -name 'ruby*' -o -name 'libruby*' \) | sort)
         n=0
-        for f in openwrt/bin/packages/*/*/luci-app-openclash-*.apk \
-                 openwrt/bin/packages/*/*/luci-app-openclash-*.ipk \
-                 openwrt/bin/packages/*/*/ruby_*.apk \
-                 openwrt/bin/packages/*/*/ruby_*.ipk \
-                 openwrt/bin/packages/*/*/ruby-yaml*.apk \
-                 openwrt/bin/packages/*/*/ruby-yaml*.ipk \
-                 openwrt/bin/packages/*/*/libruby*.apk \
-                 openwrt/bin/packages/*/*/libruby*.ipk ; do
-          if [ -f "$f" ]; then
-            cp -f "$f" "$FIRMWARE/"
-            echo "  + $(basename "$f")"
-            n=$((n + 1))
-          fi
+        for f in $LIST; do
+          cp -f "$f" "$FIRMWARE/"
+          echo "  + $(basename "$f")"
+          n=$((n + 1))
         done
         echo "已收集 $n 个离线包"
         if [ "$n" -eq 0 ]; then
-          echo "::warning::没找到 OpenClash 相关包，检查 release.config 里的 =m 是否生效"
+          echo "::warning::没找到 OpenClash / ruby 相关包，检查 release.config 里的 =m 是否生效"
+        fi
+        if ! echo "$LIST" | grep -q 'luci-app-openclash'; then
+          echo "::error::OpenClash 包没有编出来（=m 未生效或被 defconfig 剔除）"
+          exit 1
         fi
 
     - name: Upload firmware directory
