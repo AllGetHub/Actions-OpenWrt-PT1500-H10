@@ -91,10 +91,6 @@ kmod-sched-connmark
 kmod-sched-ctinfo
 kmod-nf-conntrack-netlink
 kmod-inet-diag
-kmod-usb-net
-kmod-usb-net-rndis
-kmod-usb-net-cdc-ncm
-kmod-usb-net-cdc-eem
 iptables-nft
 ip6tables-nft
 iptables-mod-conntrack-extra
@@ -168,3 +164,35 @@ luci-app-pkg-installer
 # Squishy Bird 小游戏（dhxdltx/luci-app-squishybird，src-link feed: squishybird）
 # ---------------------------------------------------------------
 luci-app-squishybird
+
+# ---------------------------------------------------------------
+# PT1500-H10 专用追加（AllGetHub 分支）
+#
+# 这些包代表「本固件承诺必须存在」的能力。任何一项在 defconfig 后消失，
+# 构建会直接失败 —— 这是唯一能在编完前发现「包被静默剔除」的地方。
+# 新增包时务必两处同步：这里 + configs/release.config
+# ---------------------------------------------------------------
+
+# 内核级 WireGuard（kmod 必须真的编进去，而不是只有配置行）
+kmod-wireguard
+wireguard-tools
+luci-proto-wireguard
+
+# IPv6 NAT（lan4 备份 WAN 的 v6 masq 需要）
+kmod-nf-nat6
+
+# 存储 / 文件系统
+# 注意：PT1500-H10 / H01 无 USB 口，不校验也不预装 USB 与本地 fs 模块。
+# 但 CIFS/NFS 是内核模块（市场装不上），必须保证编进来。
+kmod-fs-cifs
+kmod-fs-nfs
+block-mount
+
+# 运维工具
+bash
+tcpdump
+luci-app-ttyd
+luci-app-commands
+
+# OpenClash（由 diy-part1.sh 拉取；若 clone 失败此处会拦住，避免编出无插件的固件）
+luci-app-openclash

@@ -156,7 +156,7 @@ ADD_HOMEPROXY=true      # luci-app-homeproxy（若上游 feeds 已用 immortalwr
 ADD_ZEROTIER_LUCI=true  # luci-app-zerotier（若上游 feeds 已用 immortalwrt/luci 则自动跳过防撞车）
 
 ADD_PASSWALL2=false     # luci-app-passwall2
-ADD_OPENCLASH=false     # luci-app-openclash ⚠ 依赖 Ruby/Rust，编译极慢
+ADD_OPENCLASH=true      # luci-app-openclash ⚠ 依赖 Ruby/Rust，编译极慢（本仓库已开启）
 ADD_MOSDNS=false        # luci-app-mosdns
 ADD_LUCKY=false         # luci-app-lucky（DDNS + socat）
 

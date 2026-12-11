@@ -55,6 +55,26 @@ else
   echo "::warning::files/www/iptv.m3u8 不存在，固件将不含 IPTV 列表"
 fi
 
+# ---------------------------------------------------------
+# 3. 校验 PT1500 网络预设脚本
+#    GitHub Web / API 新建的文件权限是 644，这里补可执行位，
+#    否则 cron 调不起 wan-failover.sh。
+# ---------------------------------------------------------
+PRESET="files/etc/uci-defaults/99-pt1500-net"
+FAILOVER="files/usr/bin/wan-failover.sh"
+
+for f in "$PRESET" "$FAILOVER"; do
+  if [ ! -f "$f" ]; then
+    echo "::error::$f 缺失，网络预设 / WAN 退避不会生效"
+    exit 1
+  fi
+done
+
+chmod 0755 "$PRESET" "$FAILOVER"
+sh -n "$PRESET"   || { echo "::error::$PRESET 语法错误"; exit 1; }
+sh -n "$FAILOVER" || { echo "::error::$FAILOVER 语法错误"; exit 1; }
+echo "✅ PT1500 网络预设就绪（LAN 192.168.150.1/24，lan1-3=LAN，pon0/lan4=WAN）"
+
 echo "=========================================="
 echo "diy-part2.sh 完成"
 echo "=========================================="

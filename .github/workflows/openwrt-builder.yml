@@ -10,6 +10,10 @@
 name: RTL9617C OpenWrt Builder
 
 on:
+  # 定时构建：每周一 03:07 UTC（北京时间 11:07），避开整点排队
+  # schedule 只认默认分支，所以主力配置必须放在默认分支上
+  schedule:
+    - cron: '7 3 * * 1'
   repository_dispatch:
   workflow_dispatch:
     inputs:
@@ -98,9 +102,11 @@ on:
 env:
   BUILD_ROOT: /workdir
   # 默认走 lyq1996/rtl9617c-openwrt；crysister 为 ImmortalWrt 树；fork 指你自己的镜像
-  SOURCE: ${{ github.event.inputs.source || 'lyq1996/rtl9617c-openwrt' }}
-  REPO_URL: ${{ github.event.inputs.source == 'fork' && 'https://github.com/jsntit/rtl9617c-openwrt' || (github.event.inputs.source == 'crysister/rtl9617c-immortalwrt' && 'https://github.com/crysister/rtl9617c-immortalwrt' || 'https://github.com/lyq1996/rtl9617c-openwrt') }}
-  REPO_BRANCH: ${{ (github.event.inputs.branch && github.event.inputs.branch != 'auto') && github.event.inputs.branch || (github.event.inputs.source == 'crysister/rtl9617c-immortalwrt' && 'master' || 'refactor') }}
+  # 本仓库（AllGetHub）默认走 crysister/rtl9617c-immortalwrt（ImmortalWrt 树）。
+  # schedule 触发时 github.event.inputs 为空，正好落到这里的默认值。
+  SOURCE: ${{ github.event.inputs.source || 'crysister/rtl9617c-immortalwrt' }}
+  REPO_URL: ${{ github.event.inputs.source == 'fork' && 'https://github.com/jsntit/rtl9617c-openwrt' || (github.event.inputs.source == 'lyq1996/rtl9617c-openwrt' && 'https://github.com/lyq1996/rtl9617c-openwrt' || 'https://github.com/crysister/rtl9617c-immortalwrt') }}
+  REPO_BRANCH: ${{ (github.event.inputs.branch && github.event.inputs.branch != 'auto') && github.event.inputs.branch || (github.event.inputs.source == 'lyq1996/rtl9617c-openwrt' && 'refactor' || 'master') }}
 
   FEEDS_CONF: ''
   CONFIG_FILE: .config
@@ -128,7 +134,56 @@ permissions:
   contents: write   # 建 release / 传 assets / 打 tag
   actions: write    # 删除旧 workflow run
 jobs:
+  # =========================================================
+  # 门控：定时触发时先查上游有没有新提交
+  #   - workflow_dispatch（手动）→ 直接构建，不检查
+  #   - schedule（每周）→ 上游 master 的短 SHA 与最新 release tag 里的一致则跳过
+  #
+  # 依赖：本仓库发布 tag 形如 rtl9617c-2026.12.11-2205-abc1234（末尾带 7 位短 SHA）
+  # =========================================================
+  gate:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - name: 检查上游更新
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
+          if [ "${{ github.event_name }}" != "schedule" ]; then
+            echo "触发方式：${{ github.event_name }} → 直接构建，跳过检查"
+            exit 0
+          fi
+
+          UP=$(gh api repos/crysister/rtl9617c-immortalwrt/commits/master --jq .sha 2>/dev/null || echo "")
+          if [ -z "$UP" ]; then
+            echo "::warning::查不到上游 commit，保守起见仍然构建"
+            exit 0
+          fi
+          UP7=$(echo "$UP" | cut -c1-7)
+          echo "上游 master: $UP7 ($UP)"
+
+          TAG=$(gh release list --limit 1 --json tagName --jq '.[0].tagName' 2>/dev/null || echo "")
+          if [ -z "$TAG" ]; then
+            echo "还没有任何 release → 首次构建"
+            exit 0
+          fi
+          LAST7=$(echo "$TAG" | sed -n 's/.*-\([0-9a-f]\{7\}\)$/\1/p')
+          echo "上次构建: ${LAST7:-未知}（$TAG）"
+
+          if [ -n "$LAST7" ] && [ "$UP7" = "$LAST7" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "上游未变化，跳过本次构建"
+          else
+            echo "上游有更新，开始构建"
+          fi
+
   build:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     # ponwrt 走 ImmortalWrt 主线（内核 6.18），用 24.04 而非模板默认的 22.04：
     # 22.04 的 gcc-11 / python3.10 编 6.18 内核与新版 host 工具时会踩坑
     runs-on: ubuntu-24.04
@@ -245,14 +300,18 @@ jobs:
         fi
 
         # release.config：ponwrt 官方发布版的额外包（BBR / cake / tproxy / wireguard 等）
-        # 以追加方式合并，已存在的同名符号以先出现的为准，所以放最后只补缺失项
+        # ★ 本仓库改为「强制覆盖」：先删掉 .config 里的同名符号（无论 =y 还是 =n），
+        #   再写入 release.config 的值。
+        #   原逻辑是 `grep -q "^${sym}=" || echo` —— 只要 .config 里已有同名符号就跳过，
+        #   于是 configs/rtl9617c.config 里写成 =n 的包，release.config 的 =y 永远不生效。
         if [ -e configs/release.config ]; then
-          echo "--- 叠加 configs/release.config 的额外包 ---"
+          echo "--- 叠加 configs/release.config 的额外包（强制覆盖）---"
           while IFS= read -r line; do
             [ -z "$line" ] && continue
             case "$line" in \#*) continue ;; esac
             sym="${line%%=*}"
-            grep -q "^${sym}=" openwrt/.config || echo "$line" >> openwrt/.config
+            sed -i "/^${sym}=/d" openwrt/.config
+            echo "$line" >> openwrt/.config
           done < configs/release.config
         fi
 
@@ -816,11 +875,14 @@ jobs:
       id: tag
       if: steps.compile.outputs.status == 'success' && env.UPLOAD_RELEASE == 'true' && !cancelled()
       run: |
-        echo "release_tag=rtl9617c-$(date +"%Y.%m.%d-%H%M")" >> "$GITHUB_OUTPUT"
+        # tag 末尾带 7 位上游短 SHA：gate 用它判断「上游有没有新提交」
+        SHA7=$(git -C /workdir/openwrt rev-parse --short=7 HEAD 2>/dev/null || echo unknown)
+        echo "release_tag=rtl9617c-$(date +"%Y.%m.%d-%H%M")-${SHA7}" >> "$GITHUB_OUTPUT"
         {
           echo "RTL9617C OpenWrt ${SOC} / ${PROFILE}"
           echo ""
           echo "- 源码: ${SOURCE}@${REPO_BRANCH}"
+          echo "- 上游提交: \`$(git -C /workdir/openwrt rev-parse HEAD)\`"
           echo "- SoC: \`${SOC}\`"
           echo "- 机型: \`${PROFILE}\`"
           echo "- 构建: $(date +'%Y-%m-%d %H:%M:%S %Z')"

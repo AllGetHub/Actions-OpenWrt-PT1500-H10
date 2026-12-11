@@ -1,0 +1,66 @@
+#!/bin/sh
+#
+# PT1500-H10 首启网络预设
+# 由 /etc/uci-defaults 机制执行（source 方式），跑完自动删除本文件
+#
+#    LAN : 192.168.150.1/24，成员 lan1 lan2 lan3
+#    WAN : pon0（PPPoE，默认）  +  lan4（DHCP，备份）
+#    策略: 光纤不通 → 退避到 lan4；恢复 → 回切
+#
+# 只做增量修改，不覆盖上游整份 network（否则会丢 PON/PE 专属设备定义）
+
+echo "[pt1500-net] applying LAN/WAN preset"
+
+# ---------- 1) br-lan 只保留 lan1 lan2 lan3 ----------
+# 上游 device 段顺序可能变，按 name 遍历而不是硬编码 @device[0]
+i=0
+while uci -q get "network.@device[$i]" >/dev/null 2>&1; do
+	if [ "$(uci -q get "network.@device[$i].name")" = "br-lan" ]; then
+		uci set "network.@device[$i].ports=lan1 lan2 lan3"
+		echo "[pt1500-net] br-lan ports = lan1 lan2 lan3"
+		break
+	fi
+	i=$((i + 1))
+done
+
+# ---------- 2) LAN 段 ----------
+uci set network.lan.proto='static'
+uci set network.lan.ipaddr='192.168.150.1'
+uci set network.lan.netmask='255.255.255.0'
+uci set network.lan.ip6assign='60'
+uci set dhcp.lan.start='100'
+uci set dhcp.lan.limit='150'
+
+# ---------- 3) lan4 作为备份 WAN ----------
+uci set network.wan4=interface
+uci set network.wan4.proto='dhcp'
+uci set network.wan4.device='lan4'
+uci set network.wan4.metric='40'
+uci set network.wan4.auto='0'
+
+uci set network.wan4_6=interface
+uci set network.wan4_6.proto='dhcpv6'
+uci set network.wan4_6.device='@wan4'
+uci set network.wan4_6.reqaddress='try'
+uci set network.wan4_6.reqprefix='no'
+uci set network.wan4_6.metric='40'
+uci set network.wan4_6.auto='0'
+
+# ---------- 4) 防火墙：wan4 / wan4_6 归入 wan 区 ----------
+uci -q get firewall.@zone[1].network | grep -qw wan4 || \
+	uci add_list firewall.@zone[1].network='wan4'
+uci -q get firewall.@zone[1].network | grep -qw wan4_6 || \
+	uci add_list firewall.@zone[1].network='wan4_6'
+
+uci commit network
+uci commit firewall
+uci commit dhcp
+
+# ---------- 5) 退避脚本权限 + 定时任务 ----------
+chmod +x /usr/bin/wan-failover.sh 2>/dev/null
+grep -q 'wan-failover' /etc/crontabs/root 2>/dev/null || \
+	echo '* * * * * /usr/bin/wan-failover.sh' >> /etc/crontabs/root
+/etc/init.d/cron restart 2>/dev/null
+
+echo "[pt1500-net] done"
+exit 0

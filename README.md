@@ -1,152 +1,181 @@
-# Actions-OpenWrt-RTL9617C
+# Actions-OpenWrt-RTL9617C（AllGetHub 定制版）
 
-用 GitHub Actions 编译 **Realtek RTL9617C（Taurus）** 10G-PON 光猫的原生 OpenWrt 固件（Linux 6.18）。
+面向 **Realtek RTL9617C（Taurus）10G-PON 光猫**的 ImmortalWrt 自动构建仓库。
+Fork 自 [`dhxdltx/Actions-OpenWrt-RTL9617C`](https://github.com/dhxdltx/Actions-OpenWrt-RTL9617C)，
+针对 **友华 PT1500-H10（2.5G）** 做定向定制：**内核级 WireGuard + 预置 OpenClash + 网络口位预设 + 每周自动跟踪上游**。
 
-源码、feeds 与机型定义来自上游 [`lyq1996/rtl9617c-openwrt`](https://github.com/lyq1996/rtl9617c-openwrt)（默认分支 `refactor`，已内置 [`crysister/rtl9617c-packages`](https://github.com/crysister/rtl9617c-packages) 聚合源），同时兼容切换至 [`crysister/rtl9617c-immortalwrt`](https://github.com/crysister/rtl9617c-immortalwrt)。本仓库在保留 RTL9617C 全套原生硬件卸载的基础上，内置常用插件组合与 IPTV 列表定制，并与 Airoha AN758x 仓库（[`jsntit/Actions-OpenWrt-Pon`](https://github.com/jsntit/Actions-OpenWrt-Pon)）完全解耦，独立享有 10 GB Actions 缓存与独立 Release 管理。
+源码来自 [`crysister/rtl9617c-immortalwrt`](https://github.com/crysister/rtl9617c-immortalwrt) `@master`（ImmortalWrt 树，Linux 6.18），
+硬件卸载栈来自 [`crysister/rtl9617c-packages`](https://github.com/crysister/rtl9617c-packages)。
 
-一共三个 workflow，各管一件事：
+---
 
-| Workflow | 干什么 | 什么时候用 |
+## 分支策略
+
+| 分支 | 用途 | 是否自动构建 |
 |---|---|---|
-| **Toolchain Builder** | 只编工具链（约 20~40 分钟），结果存进缓存 | 上游升了 GCC / 改了 `toolchain/`，或者想提前把工具链准备好 |
-| **RTL9617C OpenWrt Builder** | 编固件并发布 Release（tag 前缀 `rtl9617c-`） | 平时编固件都走这个 |
-| **Update Checker** | 每 6 小时自动检查 `lyq1996/rtl9617c-openwrt@refactor` 新提交并提醒（不自动触发构建） | 自动巡检或手动检查上游更新 |
+| **`main`** | 主力分支。PT1500-H10 专用配置 + workflow 全部在此 | ✅ 每周一自动（有上游更新时） |
+| `tianyi-lab`（预留，未创建） | 天邑 TYFZA1 系列配置预置 | ❌ 仅手动 |
+| `upstream-sync`（预留，未创建） | 只做上游代码同步实验，不产出固件 | ❌ |
 
-工具链编一次可以一直复用，固件构建会自动跳过那一段。两者通过**工具链指纹**（`.github/scripts/toolchain-fingerprint.sh`）对上同一份缓存。
+要点：
 
----
-
-## 快速开始
-
-### 平时编固件
-
-1. 打开仓库的 **Actions** 页面，左侧选 **RTL9617C OpenWrt Builder**
-2. 点 **Run workflow**，核对参数（默认分支 `main`）：
-   - **source**：默认 `lyq1996/rtl9617c-openwrt`（也可选 `crysister/rtl9617c-immortalwrt` 或 `fork`）
-   - **branch**：默认 `auto`，**按 `source` 自动切换**（`lyq1996` → `refactor`，`crysister` → `master`），无需手动修改；需要编指定分支时才手填覆盖
-   - **soc**：`rtl9617c`
-   - **profile**：下拉选机型；选 `all` = 全部 3 款机型一起编
-   - **profile_custom**：一般留空；上游新增下拉里还没有的机型时才填，**填了会覆盖上面的选择**
-   - **config_file**：`auto`（自动加载 `configs/rtl9617c.config`）
-   - **reuse_toolchain**：`true`（默认）= 命中缓存跳过工具链；`false` = 强制重编工具链
-3. 跑完后在 **Releases** 里下载 `sysupgrade.itb` / `-recovery.itb`，或在本轮 Actions 页面底部下载 Artifacts
-
-### 想单独先把工具链编好
-
-1. Actions 页面左侧选 **Toolchain Builder**
-2. 点 **Run workflow**（在默认分支 `main` 上运行，缓存可被全仓库所有分支共享）：
-   - **source / branch**：与固件构建保持一致（`branch` 保持 `auto` 即可按 `source` 自动匹配）
-   - **soc**：`rtl9617c`
-   - **force_rebuild**：`false`（默认）= 已有缓存则跳过；`true` = 强制重编
-3. 编完缓存就存好了，之后跑 **RTL9617C OpenWrt Builder** 会自动命中
+- **`schedule` 只对默认分支生效**，所以定时构建固定在 `main` 上。这也是主力配置必须放 `main` 的原因。
+- 天逸 / PT1570 / H01 的机型定义**全部保留**在 `profile` 下拉里，随时可手动选，只是不会进入定时任务。
+- 与上游同步：`git remote add upstream https://github.com/dhxdltx/Actions-OpenWrt-RTL9617C.git`，
+  或直接在 GitHub 上点 **Sync fork**。同步后注意 `configs/release.config` 与 `diy-part1.sh` 可能有冲突。
 
 ---
 
-## 支持机型表
+## 自动构建策略
 
-均采用 `rtl9617c/generic` + `PER_DEVICE_ROOTFS=y`，构建系统会按机型自动合入 `target/linux/rtl9617c/image/Makefile` 中定义的专属驱动包：
+```
+每周一 03:07 UTC（北京 11:07）
+        │
+        ▼
+   gate job：查 crysister/rtl9617c-immortalwrt@master 的短 SHA
+        │
+        ├─ 与最新 release tag 末尾的 SHA 相同 → 跳过（不浪费 runner）
+        └─ 不同 / 首次 → 继续构建
+                │
+                ▼
+          build job（约 60~90 分钟，工具链命中缓存时）
+                │
+                ▼
+        Release: rtl9617c-YYYY.MM.DD-HHMM-<7位短SHA>
+```
 
-| `profile` | 型号 | 硬件与专属包说明 |
-|---|---|---|
-| `youhua_pt1500_h10_2p5g` | 友华 Youhua PT1500-H10 (2.5G) | 10G PON + 2.5G 口 + **原生 ARM64 FXS 电话口**（自动并入 `kmod-rtl9617c-fxs`、`rtl9617c-fxs-tools`、`luci-app-rtl9617c-fxs` 及中文包） |
-| `youhua_pt1500_h01_2p5g` | 友华 Youhua PT1500-H01 (2.5G) | 10G PON + 2.5G 口，无电话口精简版 |
-| `youhua_pt1570_h10_cu_2p5g` | 友华 Youhua PT1570-H10-CU (2.5G) | 10G PON + 2.5G 口 + **Wi-Fi 6 WFO 硬件加速**（自动并入 `wpad-mbedtls`、`kmod-rtw89-8852ce`、`kmod-rtw89-8192xbe`、`kmod-rtl9617c-wfo`） |
-| `tianyi_tyfza1_2p5g` | 天邑 Tianyi TYFZA1 (2.5G) | 10G PON + 2.5G 口 + **Wi-Fi 6 WFO 硬件加速** + **原生 ARM64 FXS 电话口与 H.248 语音网关**（通用配置启用 `kmod-rtl9617c-fxs`、`rtl9617c-fxs-tools`、`luci-app-rtl9617c-fxs`、`rtl9617c-fxs-h248` 及中文包；与复古 56k 拨号包互斥） |
-| `youhua_pt1570_r10_4ge` | 友华 Youhua PT1570-R10 (4GE) | 10G PON + 4 个千兆网口 + **Wi-Fi 6 WFO 硬件加速**，无电话口 |
-| `tianyi_tyfza1_4ge`（仅 ImmortalWrt） | 天邑 Tianyi TYFZA1 (4GE) | 4GE 版 TYFZA1，Wi-Fi 6 WFO + FXS/H.248；**仅 ImmortalWrt 源码支持** |
-| `tianyi_tyfza1_2p5g_asic`（仅 ImmortalWrt） | 天邑 Tianyi TYFZA1 (2.5G ASIC) | ASIC 版 TYFZA1，Wi-Fi 6 WFO + FXS/H.248；**仅 ImmortalWrt 源码支持** |
-| `tianyi_tyfza1_4ge_asic`（仅 ImmortalWrt） | 天邑 Tianyi TYFZA1 (4GE ASIC) | 4GE ASIC 版 TYFZA1，Wi-Fi 6 WFO + FXS/H.248；**仅 ImmortalWrt 源码支持** |
-| `all` | 以上全部机型 | 一次编译所选源码支持的全部 RTL9617C 机型 |
-
-> 注：标注"仅 ImmortalWrt"的 3 个机型只在 `crysister/rtl9617c-immortalwrt` 的设备表里定义；用默认的 `lyq1996/rtl9617c-openwrt` 构建会在参数校验阶段直接报错并提示切换源码。`fork` 源码不做机型限制，请自行确认设备表。
-
----
-
-## 内置能力与插件
-
-### 1. RTL9617C 原生硬件栈（来自主仓与 `feeds/rtl9617c`）
-
-- **10G-PON 原生协议栈**：`rtl9617c-pon-control`（C11 + Rust OMCI/OAM）+ `luci-app-rtl9617c-pon`（光功率 DDMI 遥测、LOID/SN 认证、CPU 调频、IPTV & 组播页）
-- **双核 800 MHz PE0/PE1 协处理器卸载**：`rtl9617c-pe-offload` + `luci-app-rtl9617c-pe`（FQ-CoDel / IPSec ESP / SRv6 / IPTV 组播硬件直发 / 闲时自动关钟省电）
-- **智能硬件流控与首包 DPI（v2）**：`luci-app-rtl9617c-qos-v2`（TLS/QUIC SNI 首包识别、8-VoQ 硬件队列、POL2 硬件限速与流量审计；与 v1 `luci-app-rtl9617c-qos` 互斥）
-- **硬件转发与网络基础**：L2/L3 FE 流表卸载（`kmod-nf-flow`、`kmod-nft-offload`、`kmod-nf-conntrack-bridge`、`kmod-nft-tproxy`）、`kmod-wireguard`、`kmod-tcp-bbr`、`kmod-sched-cake`
-- **首页增强**：编译期自动执行 `feeds/rtl9617c/apply-luci-patches.sh`，在 LuCI 首页展示 SoC 温度与 TRNG 硬件熵源
-
-### 2. 附加插件组合
-
-| 插件 | 本体 / 关键依赖 | 来源说明 |
-|---|---|---|
-| `luci-app-frpc` | `frpc` | 官方 OpenWrt `luci` / `packages` feed |
-| `luci-app-zerotier` | `zerotier` | `zerotier` 来自官方 `packages`；官方 `luci` 缺界面，由 `diy-part1.sh` 从 `immortalwrt/luci` 稀疏拉取并修正 `luci.mk` 路径 |
-| `luci-app-homeproxy` | `sing-box-tiny`、`firewall4`、`kmod-nft-tproxy`、`ucode-mod-digest` | `sing-box-tiny` 来自官方 `packages`（精简版，去掉 `libcronet`，保留 QUIC/uTLS/gVisor/Clash API）；由 `diy-part1.sh` 从 `immortalwrt/homeproxy` 拉取界面 |
-| `luci-app-gecoosac` | `gecoosac`、`openssl-util`、`coreutils-timeout` | 由 `diy-part1.sh` 从 `laipeng668/luci-app-gecoosac` 展平拷贝并修正 `LICENSE` 路径 |
-| `luci-app-upnp` | `miniupnpd` | 官方 OpenWrt `luci` / `packages` feed |
-
-> 若将 `source` 切换为 `crysister/rtl9617c-immortalwrt`（其 feeds 自带 `immortalwrt/luci`），`diy-part1.sh` 会自动检测并跳过重复克隆 `luci-app-homeproxy` 与 `luci-app-zerotier`，避免重名包冲突。
-
-### 3. IPTV 与组播说明
-
-- **已自带**：内核 `rtl9617c-fe` 硬件组播转发、PE 协处理器 IPTV 组播直发、`luci-app-rtl9617c-pon` 内置「IPTV & 组播」页面（查看 OLT 组播通道、开关网桥 IGMP snooping / querier），以及随 `files/` 打入固件的 `/www/iptv.m3u8`（访问 `http://192.168.1.1/iptv.m3u8`）。
-- **未默认预装**：不包含 `udpxy` / `luci-app-udpxy`（UDP 转 HTTP 单播）和 `igmpproxy`（三层路由组播代理）；如有需要可在 `configs/rtl9617c.config` 中追加对应包（官方 OpenWrt feeds 均有提供）。
+手动触发时 `gate` 直接放行，不做检查（想编就编）。
 
 ---
 
-## 目录说明
+## 相对上游的改动
 
-| 路径 | 作用 |
+### 1. 内核级 WireGuard（核心修复）
+
+只写 `CONFIG_PACKAGE_kmod-wireguard=y` **不够**。实测这台机器 `ip link add type wireguard` 报
+`RTNETLINK answers: Not supported`，原因是 target 内核没有 `CONFIG_WIREGUARD`，
+kmod 包在 `defconfig` 阶段因依赖不满足被**静默剔除**。
+
+修复：
+
+```conf
+CONFIG_KERNEL_WIREGUARD=y          # 先把内核选项打开（新增）
+CONFIG_PACKAGE_kmod-wireguard=y
+CONFIG_PACKAGE_wireguard-tools=y
+CONFIG_PACKAGE_luci-proto-wireguard=y
+```
+
+同时把 `release.config` 的叠加逻辑从「仅补缺失符号」改成**强制覆盖**：
+原实现用 `grep -q "^${sym}=" || echo`，只要 `.config` 里已有同名符号（哪怕 `=n`）就跳过，
+导致补充配置永远不生效。
+
+### 2. OpenClash 开启
+
+`diy-part1.sh` 里 `ADD_OPENCLASH=false` → `true`。会 clone `vernesong/OpenClash`，
+**首次构建明显变慢**（约多 20~40 分钟）。`required-packages.txt` 已加 `luci-app-openclash`
+硬校验，clone 失败会直接中断，不会编出一个没插件的固件。
+
+### 3. 网络口位预设
+
+| 项目 | 预设 |
 |---|---|
-| `.github/workflows/openwrt-builder.yml` | **固件构建**（拉源码 → `diy-part1.sh` → feeds 与 submodule → 配置 → 校验关键包 → 工具链/下载缓存 → 编译 → 发布 Release） |
-| `.github/workflows/toolchain-builder.yml` | **工具链构建**（只编 `tools/` + 工具链并存缓存） |
-| `.github/workflows/update-checker.yml` | 上游提交定时巡检（每 6 小时检查，只发 Summary 提醒，不自动触发构建） |
-| `.github/actions/build-env/action.yml` | 宿主机编译环境准备（apt 依赖 + `clang`/`lld`/`llvm` + Rust `aarch64-unknown-linux-musl` + 时区 + `/workdir`） |
-| `.github/scripts/toolchain-fingerprint.sh` | **工具链指纹算法**，两个构建 workflow 共用 |
-| `.github/required-packages.txt` | `defconfig` 后的必选包与禁装包（`!` 前缀）硬校验清单 |
-| `configs/rtl9617c.config` | RTL9617C 基准配置（公共套件 + 中文 LuCI + 附加插件组合） |
-| `configs/release.config` | 额外网络增强包（BBR / CAKE / flow offload / WireGuard / tproxy / UPnP 等），自动叠加 |
-| `diy-part1.sh` | feeds update 前拉取 `homeproxy` / `luci-app-zerotier` / `gecoosac` 到 `package/custom` |
-| `diy-part2.sh` | 配置加载后设置默认时区 `Asia/Shanghai` 并校验 `files/www/iptv.m3u8` |
-| `files/www/iptv.m3u8` | 自定义 IPTV 直播列表，打包至固件 `/www/iptv.m3u8` |
-| `.config` | 与 `configs/rtl9617c.config` 同步的兜底配置 |
+| LAN 网段 | **192.168.150.0/24**（网关 `192.168.150.1`） |
+| LAN 成员 | **lan1 / lan2 / lan3** |
+| 主 WAN | **pon0**（PPPoE，默认） |
+| 备 WAN | **lan4**（DHCP 客户端） |
+| 切换 | 光纤不通 → 退避 lan4；恢复 → 回切 |
+
+实现文件：
+
+- `files/etc/uci-defaults/99-pt1500-net` —— 首启一次性设置（不覆盖上游整份 network，避免丢 PON/PE 设备定义）
+- `files/usr/bin/wan-failover.sh` —— cron 每分钟检查，连续 3 分钟失败才切换，连续 2 分钟正常才回切
+
+> **刷机后注意：lan1 会变成 LAN 口。** 原来若把上游线接在 lan1，刷完后它不再拨号；
+> 请从 **lan2 / lan3** 进管理，或把上游线改插 **lan4**（会自动 failover 起来）。
+
+### 4. 包清单调整
+
+- **去掉**所有 USB 相关（`kmod-usb-storage` / `kmod-usb3` / `kmod-usb-net*` / `usbutils`）——
+  PT1500-H10 / PT1500-H01 都没有 USB 口。
+- **去掉**本地文件系统模块（`kmod-fs-ext4` / `ntfs3` / `vfat` / `exfat`）——
+  无本地盘，走网络挂载即可。
+- **保留内核级网络文件系统**：`kmod-fs-cifs`（挂 SMB）、`kmod-fs-nfs`（挂 NFS）。
+  这两个是**内核模块，事后在市场装不上**，只能编译期内置；
+  用户态工具（`cifs-utils` / `nfs-utils` / `davfs2` / `rclone`）不预装，需要时在市场装。
+- **新增** IPv6 NAT 与隧道模块：`kmod-nf-nat6` / `kmod-ip6-tunnel` / `kmod-sit` / `kmod-gre` / `kmod-ipip` / `kmod-veth` / `kmod-macvlan`
+- **新增** 运维工具：`tcpdump` / `nmap` / `bash` / `coreutils` / `ttyd` / `luci-app-commands`
+
+> **为什么内核模块必须内置**：本 target（`rtl9617c/generic`）是第三方移植，
+  下载站 `snapshots/targets/realtek/` 下没有此目录（实测 404），
+  也就没有配套 kmod 源。**任何内核模块事后都装不上**，只能编进固件。
+
+### 5. 宽带账号不进仓库
+
+固件只预置 `proto=pppoe`，**username / password 留空**。
+本仓库是 public（Actions 免费的前提），任何写进 `configs/` 的明文都会公开。
+刷完在 LuCI「网络 → 接口 → WAN」里填一次即可。
 
 ---
 
-## 客制化与编译依赖注意点
+## 手动构建
 
-### 1. 默认值策略（`diy-part2.sh`）
+Actions → **RTL9617C OpenWrt Builder** → Run workflow：
 
-| 项目 | 行为 |
+| 参数 | 建议值 |
 |---|---|
-| 时区 | 修改为 **Asia/Shanghai (`CST-8`)** |
-| IPTV 列表 | 校验并带入 `/www/iptv.m3u8` |
-| 默认 LAN / 主机名 / 版本号 | 保持上游默认（`192.168.1.1` / `OpenWrt`） |
-| CPU 默认频率 | 遵循上游首启脚本默认锁定 **1000 MHz**（稳定性优先，可在 LuCI 中按需调整 OPP 档位） |
+| source | `crysister/rtl9617c-immortalwrt` |
+| branch | `auto`（自动取 `master`） |
+| soc | `rtl9617c` |
+| profile | `youhua_pt1500_h10_2p5g`（其他机型按需选） |
+| config_file | `auto` |
+| upload_release | `true` |
+| reuse_toolchain | `true` |
 
-### 2. RTL9617C 专属宿主机工具链依赖（已在 `build-env` 自动配置）
-
-- **Rust `cargo` + `aarch64-unknown-linux-musl`**：`rtl9617c-pon-control` 编译原生 Rust OMCI 库所需。
-- **`clang` + `lld` + `llvm`**：`rtl9617c-wfo-firmware` 每次构建从源码实时编译 Taroko MIPS32 无线卸载固件 `pe-radio.bin` 所需。
-
-### 3. 缓存机制
-
-- **工具链缓存（`toolchain-v3-<fingerprint>`）**：缓存 `staging_dir/host`、`staging_dir/toolchain-*`、`build_dir/toolchain-*`、`build_dir/host` 四块目录，并在恢复后将戳记统一推进到未来 6 小时，确保命中后真正跳过 tools 与工具链编译（省 20~40 分钟）。
-- **下载缓存（`dl-<hash>`）**：只对 `.config` 中非注释生效行做 `LC_ALL=C sort | md5sum` 计算 key，避免 feeds 包增删导致缓存频繁失效；清理残缺文件限定在 `dl/` 顶层，避免误删 `dl/go-mod-cache/`。
+产物在 **Releases** 里：`sysupgrade.itb`（升级）/ `*-recovery.itb`（救砖）。
 
 ---
 
-## 关联仓库
+## 刷入后验收
 
-- [jsntit/Actions-OpenWrt-Pon](https://github.com/jsntit/Actions-OpenWrt-Pon) —— Airoha AN7581 / AN7583（`pbs05/ponwrt`）独立编译仓库
+```sh
+# 1) 内核级 WireGuard（最关键）
+ip link add dev wgtest type wireguard && echo "WG OK" && ip link del wgtest
+# 报 "Not supported" 说明内核选项没编进去，回到 configs/release.config 检查
+
+# 2) 网口归属
+uci show network | grep -E "\.ports=|\.device="
+#    br-lan → lan1 lan2 lan3
+#    wan4   → lan4
+
+# 3) LAN 地址
+ip -4 addr show br-lan | grep inet        # 192.168.150.1/24
+
+# 4) 退避（拔光纤，等 3 分钟后）
+ubus call network.interface.wan4 status | grep '"up"'
+logread | grep wan-failover
+
+# 5) OpenClash
+apk list --installed | grep -i openclash
+```
+
+---
+
+## 时间与配额
+
+- 工具链命中缓存：约 60~90 分钟
+- 工具链未命中（首次 / 改配置）：约 2.5~4 小时（含 OpenClash）
+- public 仓库 Actions 分钟数不限；private 每月 2000 分钟
+
+---
 
 ## 致谢
 
-- [lyq1996/rtl9617c-openwrt](https://github.com/lyq1996/rtl9617c-openwrt) —— RTL9617C 原生 Linux 6.18 OpenWrt 主树
-- [crysister/rtl9617c-packages](https://github.com/crysister/rtl9617c-packages) —— RTL9617C 全栈硬件卸载、PON/PE/QoS-v2/FXS（含 H.248 语音网关）/WFO/FTTR 软件包源
-- [LazuliKao/openwrt-fttr](https://github.com/LazuliKao/openwrt-fttr/tree/main) —— TYFZA1 Rust FTTR 后端 + Cane 2.5G FPGA 驱动（`main`，TYFZA1 优化已合入）
-- [crysister/luci-app-rtl9617c-fttr](https://github.com/crysister/luci-app-rtl9617c-fttr/tree/package) —— 配套 FTTR LuCI 控制中心
-- [P3TERX/Actions-OpenWrt](https://github.com/P3TERX/Actions-OpenWrt) —— GitHub Actions workflow 模板
-- [immortalwrt/homeproxy](https://github.com/immortalwrt/homeproxy) / [laipeng668/luci-app-gecoosac](https://github.com/laipeng668/luci-app-gecoosac) —— 附加插件
-- [dhxdltx/IPK-installer](https://github.com/dhxdltx/IPK-installer) —— 设备端 IPK/APK 安装器（含 LuCI 页面，支持 apk 系统上 IPK→APK 转换安装）
-- [dhxdltx/luci-app-squishybird](https://github.com/dhxdltx/luci-app-squishybird) —— LuCI 内置的 Flappy Bird 风格小游戏
+- [lyq1996/rtl9617c-openwrt](https://github.com/lyq1996/rtl9617c-openwrt) —— RTL9617C 原生 Linux 6.18 主树
+- [crysister/rtl9617c-immortalwrt](https://github.com/crysister/rtl9617c-immortalwrt) —— ImmortalWrt 移植树
+- [crysister/rtl9617c-packages](https://github.com/crysister/rtl9617c-packages) —— PON/PE/QoS-v2/FXS/WFO 全栈
+- [dhxdltx/Actions-OpenWrt-RTL9617C](https://github.com/dhxdltx/Actions-OpenWrt-RTL9617C) —— 本仓库的构建模板来源
+- [vernesong/OpenClash](https://github.com/vernesong/OpenClash)
+- [P3TERX/Actions-OpenWrt](https://github.com/P3TERX/Actions-OpenWrt)
 
 ## License
 
