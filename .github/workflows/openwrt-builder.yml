@@ -905,6 +905,32 @@ jobs:
           exit 1
         fi
 
+    # OpenWrt 默认产物名 = DISTRIB_ID-TARGET-SUBTARGET-DEVICE-类型
+    #   例：immortalwrt-rtl9617c-generic-youhua_pt1500_h10_2p5g-squashfs-sysupgrade.itb
+    # 这套命名是为了「一个 Release 里放多机型时不混淆」，本仓库只编 PT1500-H10，
+    # target / subtarget / 长机型名三段在这里纯属冗余，发布时改成短名。
+    #
+    # 安全性：sysupgrade 校验的是 FIT 镜像内的 board 元数据（对应 /tmp/sysinfo/board_name），
+    # **不看文件名**；LuCI 刷机页也只按扩展名过滤。所以改名不影响刷写。
+    - name: 产物改短名
+      if: steps.organize.outputs.status == 'success' && !cancelled()
+      run: |
+        cd "$FIRMWARE" || exit 0
+        for f in *-sysupgrade.itb; do
+          [ -e "$f" ] || continue
+          mv -f "$f" PT1500H10-immortalwrt-sysupgrade.itb
+        done
+        for f in *-initramfs-recovery.itb; do
+          [ -e "$f" ] || continue
+          mv -f "$f" PT1500H10-immortalwrt-recovery.itb
+        done
+        for f in *.manifest; do
+          [ -e "$f" ] || continue
+          mv -f "$f" PT1500H10-immortalwrt.manifest
+        done
+        echo "--- 发布产物 ---"
+        ls -la
+
     - name: Upload firmware directory
       uses: actions/upload-artifact@main
       if: steps.organize.outputs.status == 'success' && !cancelled()
