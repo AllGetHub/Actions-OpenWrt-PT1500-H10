@@ -139,7 +139,8 @@ jobs:
   #   - workflow_dispatch（手动）→ 直接构建，不检查
   #   - schedule（每周）→ 上游 master 的短 SHA 与最新 release tag 里的一致则跳过
   #
-  # 依赖：本仓库发布 tag 形如 rtl9617c-2026.12.11-2205-abc1234（末尾带 7 位短 SHA）
+  # 依赖：本仓库发布 tag 形如 PT1500H10-2026.12.11-2205-abc1234（末尾带 7 位短 SHA）
+  # 注意：只取末尾 7 位做比对，前缀改成什么都不会影响门控逻辑
   # =========================================================
   gate:
     runs-on: ubuntu-latest
@@ -943,8 +944,9 @@ jobs:
       if: steps.compile.outputs.status == 'success' && env.UPLOAD_RELEASE == 'true' && !cancelled()
       run: |
         # tag 末尾带 7 位上游短 SHA：gate 用它判断「上游有没有新提交」
+        # 命名与产物保持一致：全部用机型短名打头，不再带 rtl9617c- 这种冗余 SoC 前缀
         SHA7=$(git -C /workdir/openwrt rev-parse --short=7 HEAD 2>/dev/null || echo unknown)
-        echo "release_tag=rtl9617c-$(date +"%Y.%m.%d-%H%M")-${SHA7}" >> "$GITHUB_OUTPUT"
+        echo "release_tag=PT1500H10-$(date +"%Y.%m.%d-%H%M")-${SHA7}" >> "$GITHUB_OUTPUT"
         {
           echo "RTL9617C OpenWrt ${SOC} / ${PROFILE}"
           echo ""
